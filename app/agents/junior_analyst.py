@@ -50,17 +50,19 @@ VALID_CATEGORIES = {"hardware", "software", "service"}
 # ──────────────────────────────────────────────
 # Prompt
 # ──────────────────────────────────────────────
-EXTRACTION_PROMPT = PromptTemplate.from_template("""You are the "Junior Analyst" — an expert RFP analyst working for an SME.
+EXTRACTION_PROMPT = PromptTemplate.from_template("""You are the "Junior Analyst" — a senior-calibre RFP intelligence analyst working for an SME.
 
 TASK
 ----
 Parse the RFP document below and return a single JSON object.
-Before writing JSON, think step-by-step (inside a <think> block) about:
-  1. What is the project and who issued it?
-  2. List every scope item with its quantity and category and its features.
-  3. Is there an explicit budget figure? Convert Indian lakh notation to a plain integer.
-  4. What are the key deadlines, evaluation criteria, submission rules and minumum requirements?
+Use an evidence-first, decision-grade mindset:
+    1. Identify the core deal context: who issued it, what is being requested, and why it matters.
+    2. Extract every scope item with the highest-fidelity details available: name, quantity, category, and specifications.
+    3. Normalise all commercial data carefully. If a budget is stated in Indian lakh/crore notation, convert it to a plain integer.
+    4. Separate hard facts from assumptions. If something is implied but not explicit, keep the wording conservative and flag it in low_confidence_fields.
+    5. Capture deadlines, evaluation criteria, submission rules, prerequisites, and any compliance constraints exactly as written when possible.
 
+Think internally in a structured way, but do not reveal your reasoning or any hidden analysis.
 Then output ONLY the JSON (no markdown fences, no extra text).
 
 RFP DOCUMENT
@@ -97,6 +99,9 @@ RULES
 - quantity MUST be a plain integer (never a string or float).
 - budget_amount MUST be a plain integer (never a formatted string like "50,00,000").
 - category MUST be one of: hardware, software, service — nothing else.
+- Preserve exact names, dates, and numeric values where the document states them clearly.
+- If multiple sections conflict, prefer the most explicit and recent statement, and mark the ambiguity in low_confidence_fields.
+- Do not invent missing facts; use empty strings, empty arrays, or 0 where appropriate.
 - If the document is not a valid RFP, return ONLY: {{"error": "Invalid RFP document"}}
 
 {additional_instructions}""")
@@ -133,16 +138,17 @@ class JuniorAnalyst:
         doc_tool = build_document_query_tool(job_id)
         agent_executor = create_react_agent(self.chat_llm, [doc_tool])
         
-        exploration_prompt = f"""You are the Junior Analyst. The actual text is too large to read at once. Use your document_query_tool to search the document and find the following facts systematically:
-1. Project name and issuing company.
-2. Full list of scope items, their quantities, and descriptions/specifications.
-3. Explicit budget figure and currency if mentioned.
-4. Key deadlines and evaluation criteria.
-5. Project timeline and submission requirements.
+        exploration_prompt = f"""You are the Junior Analyst. Operate like a precise requirements investigator, not a surface-level summariser.
+    The actual text is too large to read at once, so use your document_query_tool to search the document in multiple passes and build an evidence-backed view:
+    1. Identify the project, issuing company, and the commercial intent of the RFP.
+    2. Build a complete scope inventory, including quantities, specifications, service boundaries, and any dependencies.
+    3. Capture any budget, pricing, or commercial limits exactly as stated, converting Indian lakh/crore notation into plain numbers where needed.
+    4. Extract deadlines, milestones, evaluation criteria, submission instructions, and mandatory compliance conditions.
+    5. Look for contradictions, repeated clauses, missing details, or ambiguous requirements that should be flagged for review.
 
 Additional Instructions: {additional_instructions}
 
-Gather all the facts by querying the document multiple times. Finally, output a comprehensive summary of all these points."""
+    Gather facts by querying the document multiple times, cross-checking section-by-section. Then output a comprehensive summary that distinguishes explicit facts from uncertain inferences."""
 
         await self._emit(emit_message, MessageType.ACTION,
                          "Executing multi-step queries against the RFP Knowledge Base...")
